@@ -160,10 +160,23 @@ describe("SalamaLine AI grounded answers", () => {
     );
   });
 
+  it("asks for jurisdiction before jurisdiction-sensitive legal questions", async () => {
+    const result = await service.ask(
+      "Je, mtoto ana haki ya kulindwa dhidi ya ukatili?",
+      "sw",
+    );
+    expect(result.needsJurisdiction).toBe(true);
+    expect(result.jurisdiction).toBeNull();
+    expect(result.directAnswer).toMatch(/Tanzania Bara au Zanzibar/i);
+  });
+
   it("explains child protection using the Act and safeguarding language", async () => {
     const result = await service.ask(
       "Je, mtoto ana haki ya kulindwa dhidi ya ukatili?",
       "sw",
+      [],
+      "MAINLAND_TANZANIA",
+      "AGE_18_35",
     );
     expect(result.directAnswer).toMatch(/^Ndiyo\./);
     expect(result.explanation).toContain("afya, usalama na ukuaji");
@@ -172,8 +185,23 @@ describe("SalamaLine AI grounded answers", () => {
     );
   });
 
+  it("answers an employment dismissal rights question using relevant guidance (not child-law snippets)", async () => {
+    const result = await service.ask(
+      "Nina haki gani nikifukuzwa kazi bila sababu?",
+      "sw",
+      [],
+      "MAINLAND_TANZANIA",
+      "AGE_18_35",
+    );
+    expect(result.status).toBe("answered");
+    expect(result.needsJurisdiction).toBe(false);
+    expect(`${result.directAnswer} ${result.explanation}`).toMatch(/kazi|ajira|kuachishwa|kufukuzwa|mshahara|mkataba/i);
+    expect(`${result.directAnswer} ${result.explanation}`).not.toMatch(/Law of the Child Act|Sheria ya Mtoto/i);
+    expect(result.sources.length).toBeGreaterThan(0);
+  });
+
   it("answers the child marriage question while disclosing conflicting legal texts", async () => {
-    const result = await service.ask("Je, ndoa ya utotoni ni sahihi?", "sw");
+    const result = await service.ask("Je, ndoa ya utotoni ni sahihi?", "sw", [], "MAINLAND_TANZANIA", "AGE_18_35");
     expect(result.directAnswer).toContain("miaka 18 kwa wote");
     expect(result.explanation).toContain("hali ya kisheria ina utata");
     expect(result.explanation).toContain(
@@ -250,6 +278,9 @@ describe("SalamaLine AI grounded answers", () => {
     const result = await service.ask(
       "What does the Constitution say about fundamental rights?",
       "en",
+      [],
+      "MAINLAND_TANZANIA",
+      "AGE_18_35",
     );
     expect(result.language).toBe("en");
     expect(result.directAnswer).toContain("basic rights");
@@ -264,6 +295,9 @@ describe("SalamaLine AI grounded answers", () => {
     const result = await service.ask(
       "What protection does Tanzanian law provide to children?",
       "en",
+      [],
+      "MAINLAND_TANZANIA",
+      "AGE_18_35",
     );
     expect(result.directAnswer).toContain("right to protection");
     expect(result.explanation).toContain("health, safety and development");
@@ -317,7 +351,7 @@ describe("SalamaLine AI grounded answers", () => {
     ];
 
     for (const [question, language] of prompts) {
-      const result = await service.ask(question, language);
+      const result = await service.ask(question, language, [], "MAINLAND_TANZANIA", "AGE_18_35");
       expect(result.language).toBe(language);
       expect(result.directAnswer.length).toBeGreaterThan(12);
       expect(result.directAnswer).not.toMatch(
@@ -391,7 +425,7 @@ describe("SalamaLine AI grounded answers", () => {
   it("answers a general in-scope question from loaded evidence with a source", async () => {
     const result = await service.ask("What is the LIVES approach?", "en");
     expect(result.status).toBe("answered");
-    expect(result.directAnswer).toContain("The loaded guidance says:");
+    expect(result.directAnswer).toContain("Based on the loaded legal/guidance sources");
     expect(result.directAnswer).not.toMatch(
       /\b(?:article|section|ibara|kifungu)\s+\d+/i,
     );

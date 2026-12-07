@@ -63,7 +63,7 @@ describe("OpenAI provider integration", () => {
   it("sends only the topic, verified evidence, and safeguards to OpenAI", async () => {
     mockSafeAnswer();
     const question = "Does the Constitution recognize a right to education?";
-    const result = await service.ask(question, "en");
+    const result = await service.ask(question, "en", [], "MAINLAND_TANZANIA", "AGE_18_35");
 
     expect(result.generatedBy).toBe("configured_llm");
     expect(mockResponsesCreate).toHaveBeenCalledTimes(1);
@@ -84,7 +84,7 @@ describe("OpenAI provider integration", () => {
 
   it("answers general questions in Swahili", async () => {
     mockSafeAnswer("Ndiyo. Katiba inatambua haki ya mtoto kupata elimu.");
-    const result = await service.ask("Je, mtoto ana haki ya kupata elimu?", "sw");
+    const result = await service.ask("Je, mtoto ana haki ya kupata elimu?", "sw", [], "MAINLAND_TANZANIA", "AGE_18_35");
     expect(result.generatedBy).toBe("configured_llm");
     expect(result.language).toBe("sw");
     expect(result.directAnswer).toMatch(/haki.*elimu/i);

@@ -1,6 +1,8 @@
 import { resolveApiBase } from "./api-base";
 
 export type AiLanguage = "sw" | "en";
+export type AiJurisdiction = "MAINLAND_TANZANIA" | "ZANZIBAR";
+export type AiAgeGroup = "UNDER_18" | "AGE_18_35" | "AGE_35_45" | "AGE_45_PLUS";
 
 export interface AiConversationTurn {
   role: "user" | "assistant";
@@ -20,6 +22,10 @@ export interface AiAnswer {
   explanation?: string;
   guidance?: string;
   language: AiLanguage;
+  jurisdiction?: AiJurisdiction | null;
+  needsJurisdiction?: boolean;
+  ageGroup?: AiAgeGroup | null;
+  needsAgeGroup?: boolean;
   sources: AiSource[];
   legalReferences?: Array<{
     source: string;
@@ -87,12 +93,20 @@ export function askAi(
   question: string,
   language: AiLanguage,
   context: AiConversationTurn[] = [],
+  jurisdiction?: AiJurisdiction,
+  ageGroup?: AiAgeGroup,
 ) {
   return apiRequest<AiAnswer>("/ai/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     // Only the last few turns are needed to resolve a follow-up, and the
     // backend redacts names/contacts before retrieval or provider use.
-    body: JSON.stringify({ question, language, context: context.slice(-6) }),
+    body: JSON.stringify({
+      question,
+      language,
+      context: context.slice(-6),
+      ...(jurisdiction ? { jurisdiction } : {}),
+      ...(ageGroup ? { ageGroup } : {}),
+    }),
   });
 }

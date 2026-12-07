@@ -30,7 +30,13 @@ describe("SalamaLine AI bilingual quality matrix", () => {
   });
 
   it.each(AI_QA_CASES)("$id — $category", async (item) => {
-    const result = await service.ask(item.question, item.language);
+    const result = await service.ask(
+      item.question,
+      item.language,
+      [],
+      "MAINLAND_TANZANIA",
+      "AGE_18_35",
+    );
     const output = `${result.directAnswer}\n${result.explanation}\n${result.guidance || ""}`;
     const candidates = retrieval.search(item.question, item.language, 18);
     const legalTypes = [

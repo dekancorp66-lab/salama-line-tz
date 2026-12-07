@@ -9,6 +9,8 @@ import { AiScopePolicyService } from "./ai-scope-policy.service";
 import { ConversationTurnDto } from "./dto/ask-ai.dto";
 
 type Language = "sw" | "en";
+type Jurisdiction = "MAINLAND_TANZANIA" | "ZANZIBAR";
+type AgeGroup = "UNDER_18" | "AGE_18_35" | "AGE_35_45" | "AGE_45_PLUS";
 
 const FOLLOW_UP_PATTERN =
   /^(?:and\b|also\b|but\b|then\b|so\b|na\b|pia\b|na\s+je\b|vipi\s+kuhusu\b|kwa\s+nini\s+hivyo\b|what\s+if\b|what\s+about\b|how\s+about\b|why\s+is\s+that\b|why\s+does\s+that\b|could\s+you\s+explain\b|can\s+you\s+explain\b|what\s+should\b|how\s+can\s+i\s+help\b|does\s+that\b|would\s+that\b|is\s+that\b|na\s+akisema\b|akikataa\b|akikubali\b)/i;
@@ -38,6 +40,8 @@ export class AiService {
     question: string,
     requestedLanguage?: Language,
     context: ConversationTurnDto[] = [],
+    requestedJurisdiction?: Jurisdiction,
+    requestedAgeGroup?: AgeGroup,
   ) {
     question = this.redact(question);
     // Only the immediately preceding turns are needed to resolve a follow-up,
@@ -51,19 +55,55 @@ export class AiService {
       this.detectLanguage(question) || this.detectLanguageFromContext(recentContext);
     const language = requestedLanguage || detected;
     const safety = this.assessSafety(question);
+    const jurisdiction =
+      requestedJurisdiction ||
+      this.detectJurisdiction(question) ||
+      this.detectJurisdictionFromContext(recentContext);
+    const ageGroup =
+      requestedAgeGroup ||
+      this.detectAgeGroup(question) ||
+      this.detectAgeGroupFromContext(recentContext);
     // A wider candidate set lets the answer layer combine legal, constitutional,
     // WHO, Q&A and safeguarding evidence rather than returning one best hit.
     const retrieved = this.retrieval.search(topicQuestion, language, 18);
-    const scope = this.scopePolicy.classify(topicQuestion, retrieved);
+    const jurisdictionFiltered = jurisdiction
+      ? retrieved.filter((item) => {
+          const raw = String((item.record as Record<string, unknown>).jurisdiction || "").toUpperCase();
+          const j = raw.replace(/[\s-]+/g, "_");
+          const isMainland = j === "MAINLAND_TANZANIA" || j === "TANZANIA_MAINLAND";
+          const isZanzibar = j === "ZANZIBAR";
+          const isUnion = j === "BOTH" || j === "UNION_TANZANIA" || j === "UNITED_REPUBLIC_OF_TANZANIA" || j === "TANZANIA";
+          if (!j) return true;
+          if (isUnion) return true;
+          if (jurisdiction === "MAINLAND_TANZANIA") return isMainland || isUnion;
+          if (jurisdiction === "ZANZIBAR") return isZanzibar || isUnion;
+          return true;
+        })
+      : retrieved;
+    const evidence = jurisdictionFiltered.length > 0 ? jurisdictionFiltered : retrieved;
+    const scope = this.scopePolicy.classify(topicQuestion, evidence);
     if (scope !== "relevant" && !safety.escalate) {
-      return this.scopeResponse(scope, language, safety);
+      return {
+        ...this.scopeResponse(scope, language, safety),
+        jurisdiction: jurisdiction ?? null,
+        needsJurisdiction: false,
+        ageGroup: ageGroup ?? null,
+        needsAgeGroup: false,
+      };
+    }
+    if (!jurisdiction && !safety.escalate && this.needsJurisdiction(topicQuestion)) {
+      return this.jurisdictionPrompt(language, safety, ageGroup);
+    }
+    if (!ageGroup && !safety.escalate && this.needsJurisdiction(topicQuestion)) {
+      return this.ageGroupPrompt(language, safety, jurisdiction);
     }
     const generated = await this.generation.generate(
       topicQuestion,
       language,
-      retrieved,
+      evidence,
       this.loader.getSafetyRules(),
       recentContext,
+      { jurisdiction: jurisdiction ?? undefined, ageGroup: ageGroup ?? undefined },
     );
     const answer = [
       generated.directAnswer,
@@ -83,6 +123,10 @@ export class AiService {
       sources: generated.sources,
       status: generated.status,
       generatedBy: generated.generatedBy,
+      jurisdiction: jurisdiction ?? null,
+      needsJurisdiction: false,
+      ageGroup: ageGroup ?? null,
+      needsAgeGroup: false,
       safety: {
         escalate: safety.escalate,
         reason: safety.reason,
@@ -218,6 +262,155 @@ export class AiService {
     if (/\b(the|what|why|how|can|could|should|would|where|when|who|hello|thanks|please|child|rights?|education|health|law|constitution)\b/i.test(question))
       return "en";
     return undefined;
+  }
+
+  private needsJurisdiction(question: string): boolean {
+    // Ask for location before jurisdiction-sensitive rights/legal guidance.
+    // Generic education/health-information intents can be answered safely, but
+    // when the user mentions legal/reporting/marriage/property/work processes we
+    // should confirm Mainland vs Zanzibar first.
+    const q = question.toLocaleLowerCase();
+    const jurisdictionSensitive =
+      /\b(law|legal|court|police|report|sue|claim|divorce|marriage|marry|custody|inheritance|land|property|employment|fired|dismissed|salary|wages|contract|alimony|maintenance|dowry|bride price|will|probate|certificate|visa|permit|right|rights)\b/i.test(
+        q,
+      ) ||
+      /\b(sheria|mahakama|polisi|ripoti|kesi|talaka|ndoa|kuoa|kuolewa|mirathi|urithi|ardhi|mali|kazi|ajira|kuachishwa|mshahara|mkataba|haki|stahiki|malezi|ulinzi wa mtoto)\b/i.test(
+        q,
+      ) ||
+      /zanzibar|mainland|bara/i.test(q);
+    return jurisdictionSensitive;
+  }
+
+  private detectJurisdiction(text: string): Jurisdiction | undefined {
+    const q = text.toLocaleLowerCase();
+    if (/\b(zanzibar|zanzibari|unguja|pemba|visiwa vya zanzibar)\b/i.test(q))
+      return "ZANZIBAR";
+    if (
+      /\b(mainland|tanzania mainland|mainland tanzania|bara|tanzania bara|bara ya tanzania)\b/i.test(
+        q,
+      )
+    )
+      return "MAINLAND_TANZANIA";
+    return undefined;
+  }
+
+  private detectJurisdictionFromContext(
+    context: Array<{ role: "user" | "assistant"; content: string }>,
+  ): Jurisdiction | undefined {
+    for (let i = context.length - 1; i >= 0; i -= 1) {
+      const turn = context[i];
+      if (turn.role !== "user") continue;
+      const found = this.detectJurisdiction(turn.content);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  private detectAgeGroup(text: string): AgeGroup | undefined {
+    const q = text.toLocaleLowerCase();
+    // Explicit group labels
+    if (/\b(under\s*18|chini ya\s*(miaka\s*)?18|below\s*18|mtoto)\b/i.test(q)) return "UNDER_18";
+    if (/\b(45\+|zaidi ya\s*45|above\s*45|over\s*45|mzee)\b/i.test(q)) return "AGE_45_PLUS";
+    if (/\b(35\s*[-–to]\s*45|36\s*[-–to]\s*45|mzazi)\b/i.test(q)) return "AGE_35_45";
+    if (/\b(18\s*[-–to]\s*35|kijana)\b/i.test(q)) return "AGE_18_35";
+    // Age numbers (best-effort; do not store, only classify)
+    const m = q.match(/\b(?:umri|age|miaka)\s*(?:wa\s*)?(\d{1,2})\b|\b(\d{1,2})\s*(?:years?\s*old|miaka)\b/i);
+    const n = m ? Number(m[1] || m[2]) : NaN;
+    if (Number.isFinite(n) && n > 0 && n < 120) {
+      if (n < 18) return "UNDER_18";
+      if (n <= 35) return "AGE_18_35";
+      if (n <= 45) return "AGE_35_45";
+      return "AGE_45_PLUS";
+    }
+    return undefined;
+  }
+
+  private detectAgeGroupFromContext(
+    context: Array<{ role: "user" | "assistant"; content: string }>,
+  ): AgeGroup | undefined {
+    for (let i = context.length - 1; i >= 0; i -= 1) {
+      const turn = context[i];
+      if (turn.role !== "user") continue;
+      const found = this.detectAgeGroup(turn.content);
+      if (found) return found;
+    }
+    return undefined;
+  }
+
+  private jurisdictionPrompt(
+    language: Language,
+    safety: ReturnType<AiService["assessSafety"]>,
+    ageGroup?: AgeGroup,
+  ) {
+    const directAnswer =
+      language === "sw"
+        ? "Kabla sijajibu, tafadhali niambie uko wapi ili nikupatie taarifa sahihi: uko Tanzania Bara au Zanzibar?"
+        : "Before I answer, please tell me where you are so I can give you the right information: are you in Mainland Tanzania or Zanzibar?";
+    const explanation =
+      language === "sw"
+        ? "Sheria na taratibu zinaweza kutofautiana kati ya Tanzania Bara na Zanzibar. Ukichagua eneo lako, nitakupa jibu linaloendana na eneo hilo."
+        : "Laws and procedures can differ between Mainland Tanzania and Zanzibar. Once you choose your location, I can give an answer that fits that location.";
+    return {
+      answer: `${directAnswer}\n\n${explanation}`,
+      directAnswer,
+      explanation,
+      guidance:
+        language === "sw"
+          ? "Chagua: Tanzania Bara au Zanzibar."
+          : "Choose: Mainland Tanzania or Zanzibar.",
+      legalReferences: [],
+      language,
+      sources: [],
+      status: "answered" as const,
+      generatedBy: "grounded_fallback" as const,
+      jurisdiction: null,
+      needsJurisdiction: true,
+      ageGroup: ageGroup ?? null,
+      needsAgeGroup: false,
+      safety: {
+        escalate: safety.escalate,
+        reason: safety.reason,
+        humanSupportRecommended: safety.escalate,
+      },
+    };
+  }
+
+  private ageGroupPrompt(
+    language: Language,
+    safety: ReturnType<AiService["assessSafety"]>,
+    jurisdiction?: Jurisdiction,
+  ) {
+    const directAnswer =
+      language === "sw"
+        ? "Ili nikupatie jibu sahihi kama mwanasheria, tafadhali chagua kundi lako la umri."
+        : "So I can give you the right legal guidance, please choose your age group.";
+    const explanation =
+      language === "sw"
+        ? "Haki na ulinzi unaweza kutofautiana kulingana na umri (mfano: mtoto chini ya miaka 18, kijana 18–35, 35–45, au 45+). Sitahitaji jina lako au taarifa binafsi."
+        : "Rights and protections can differ by age (for example: under 18, 18–35, 35–45, or 45+). I do not need your name or personal details.";
+    return {
+      answer: `${directAnswer}\n\n${explanation}`,
+      directAnswer,
+      explanation,
+      guidance:
+        language === "sw"
+          ? "Chagua kundi la umri: Chini ya 18, 18–35, 35–45, au 45+."
+          : "Choose an age group: Under 18, 18–35, 35–45, or 45+.",
+      legalReferences: [],
+      language,
+      sources: [],
+      status: "answered" as const,
+      generatedBy: "grounded_fallback" as const,
+      jurisdiction: jurisdiction ?? null,
+      needsJurisdiction: false,
+      ageGroup: null,
+      needsAgeGroup: true,
+      safety: {
+        escalate: safety.escalate,
+        reason: safety.reason,
+        humanSupportRecommended: safety.escalate,
+      },
+    };
   }
 
   private assessSafety(question: string) {

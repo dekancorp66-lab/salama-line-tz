@@ -42,8 +42,21 @@ export class KnowledgeLoaderService implements OnModuleInit {
       constitution: this.loadJsonLines('constitution_pages.jsonl', 'constitution-tz'),
       qa: this.loadJsonLines('salamaline_qa.jsonl'),
       safety: this.loadJsonLines('salamaline_safety.jsonl'),
+      herRights: this.loadJsonLines('her_rights_starter.jsonl'),
+      herRightsEmployment: this.loadJsonLines('her_rights_employment_mainland.jsonl'),
+      herRightsEmploymentZnz: this.loadJsonLines('her_rights_employment_zanzibar.jsonl'),
+      herRightsFamily: this.loadJsonLines('her_rights_family_mainland.jsonl'),
+      herRightsGbv: this.loadJsonLines('her_rights_gbv_mainland.jsonl'),
     };
-    this.records = [...files.knowledge, ...files.legal];
+    this.records = [
+      ...files.knowledge,
+      ...files.legal,
+      ...files.herRights,
+      ...files.herRightsEmployment,
+      ...files.herRightsEmploymentZnz,
+      ...files.herRightsFamily,
+      ...files.herRightsGbv,
+    ];
     this.constitutionRecords = files.constitution;
     this.qaRecords = files.qa.map((record) => ({
       ...record,
