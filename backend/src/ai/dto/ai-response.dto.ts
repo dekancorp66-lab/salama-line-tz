@@ -83,6 +83,18 @@ export class AiAskResponseDto {
   @ApiProperty({ enum: ['sw', 'en'], example: 'sw' })
   language!: 'sw' | 'en';
 
+  @ApiPropertyOptional({ enum: ['MAINLAND_TANZANIA', 'ZANZIBAR'], nullable: true, example: 'MAINLAND_TANZANIA' })
+  jurisdiction?: 'MAINLAND_TANZANIA' | 'ZANZIBAR' | null;
+
+  @ApiPropertyOptional({ example: false, description: 'True when the assistant must know Mainland Tanzania vs Zanzibar before answering.' })
+  needsJurisdiction?: boolean;
+
+  @ApiPropertyOptional({ enum: ['UNDER_18', 'AGE_18_35', 'AGE_35_45', 'AGE_45_PLUS'], nullable: true, example: 'AGE_18_35' })
+  ageGroup?: 'UNDER_18' | 'AGE_18_35' | 'AGE_35_45' | 'AGE_45_PLUS' | null;
+
+  @ApiPropertyOptional({ example: false, description: 'True when the assistant must know the user age group before answering.' })
+  needsAgeGroup?: boolean;
+
   @ApiProperty({ type: [AiSourceDto], example: [{ id: 'TZA_LCA_2023', name: 'The Law of the Child Act, Cap. 13 R.E. 2023', reference: 'Section 160(1)' }] })
   sources!: AiSourceDto[];
 

@@ -43,12 +43,22 @@ export class AiScopePolicyService {
     /\b(violence|abuse|neglect|exploitation|safeguarding|protection|hatari|usalama|ukatili|unyanyasaji|unyonyaji|kulindwa|domestic violence|intimate partner|coercion|trafficking|forced marriage|cannot leave|won't let me leave|threatening me|feel unsafe|sharing my name|privacy|faragha)\b/i,
     // Women’s rights and equality
     /\b(woman|women|girl|girls|mwanamke|wanawake|haki za wanawake|gender equality|discrimination|ubaguzi|equality|usawa)\b/i,
+    // Marriage, family and property rights
+    /\b(marriage|married|divorce|dowry|bride price|matrimonial|custody|inheritance|alimony|maintenance|spouse|husband|wife)\b/i,
+    /\b(ndoa|kuoa|kuolewa|talaka|mahari|mali ya ndoa|mume|mke|mgawanyo wa mali|malezi|matunzo|urithi|mirathi)\b/i,
+    // Employment rights
+    /\b(employment|employee|employer|workplace|fired|dismissed|termination|salary|wages|contract|harassment|maternity|leave|labour|labor)\b/i,
+    /\b(kazi|ajira|mwajiri|mwajiriwa|kufukuzwa|kuachishwa|mshahara|mkataba|likizo|unyanyasaji kazini|haki za kazini)\b/i,
+    // Property and land rights
+    /\b(land|property|ownership|title deed|inherit|evict\w*|rent|lease)\b/i,
+    /\b(ardhi|mali|umiliki|hati miliki|kumiliki|kurithi|kufukuzwa nyumba|nyumba)\b/i,
     // Health education and healthcare navigation
     /\b(health|healthcare|medical|clinic|hospital|doctor|nurse|pregnan\w*|menstruat\w*|periods?|reproductive|sexual health|mental health|depression|anxiety|afya|mgonjwa|daktari|hospitali|kliniki|ujauzito|hedhi|uzazi|dalili|dawa|medicine|medication|symptoms?|bleeding|pain|contracept\w*)\b/i,
     // Education access and school rights, not general subject tutoring
     /\b(education|school|schooling|enrol\w*|tuition|teacher|student|learner|elimu|shule|mwanafunzi|masomo|ada ya shule)\b/i,
-    // Tanzanian law, policy, constitutional rights, and verified support services
+    // Legal protection, reporting and rights
     /\b(Constitution|Katiba|law|laws|legal|sheria|policy|policies|sera|court|mahakama|social welfare|ustawi wa jamii|support service|helpline|referral|msaada|huduma za ulinzi)\b/i,
+    /\b(rights|haki|report|ripoti|police|polisi|legal aid|msaada wa kisheria)\b/i,
     /\b(Tanzania|Tanzanian|Mainland|Zanzibar)\b.{0,60}\b(Constitution|law|legal|rights|policy|court|sheria|haki|sera|mahakama)\b/i,
     // Immediate safety disclosures are always routed to local safeguarding.
     /\b(in danger|immediate danger|threatened|being hurt|niko hatarini|yuko hatarini|anani\w*|wanani\w*)\b/i,

@@ -44,6 +44,10 @@ export class AnswerGenerationService {
     retrieved: RetrievedKnowledge[],
     safetyRules: Array<{ rule: string; action: string }>,
     context: Array<{ role: "user" | "assistant"; content: string }> = [],
+    profile: {
+      jurisdiction?: "MAINLAND_TANZANIA" | "ZANZIBAR";
+      ageGroup?: "UNDER_18" | "AGE_18_35" | "AGE_35_45" | "AGE_45_PLUS";
+    } = {},
   ): Promise<GeneratedAnswer> {
     const intent = this.detectIntent(question);
     const evidence = this.relevantEvidence(intent, retrieved);
@@ -59,6 +63,9 @@ export class AnswerGenerationService {
       "constitution_article_11",
       "disability_education",
       "child_safety",
+      "employment_rights",
+      "sexual_violence",
+      "marriage_property",
     ]);
     const legalReferences = legalIntents.has(intent)
       ? this.references(evidence)
@@ -69,19 +76,29 @@ export class AnswerGenerationService {
       )
         ? []
         : this.sources(evidence, intent);
-    // A general in-scope answer still needs a visible trail back to the
-    // loaded material it was built from.
+    // Any grounded answer should show a visible trail back to the loaded
+    // material it was built from.
+    const primary = evidence.find((item) => {
+      const c = (item.record as Record<string, unknown>).citation;
+      return typeof c === "string" && c.trim() && item.record.verified === true;
+    }) || evidence[0];
     const sources =
-      intent === "general" &&
-      evidence.length &&
-      generatedSources.length === 0
+      evidence.length && generatedSources.length === 0 && primary
         ? [
             {
-              id: evidence[0].record.id,
+              id: primary.record.id,
               name:
-                evidence[0].record.source_title ||
-                evidence[0].record.title ||
+                primary.record.source_title ||
+                primary.record.title ||
                 "Loaded SalamaLine guidance",
+              reference:
+                typeof (primary.record as Record<string, unknown>).citation === "string"
+                  ? ((primary.record as Record<string, unknown>).citation as string)
+                  : undefined,
+              url:
+                typeof (primary.record as Record<string, unknown>).source_url === "string"
+                  ? ((primary.record as Record<string, unknown>).source_url as string)
+                  : undefined,
             },
           ]
         : generatedSources;
@@ -99,6 +116,7 @@ export class AnswerGenerationService {
       evidence,
       safetyRules,
       context,
+      profile,
     );
     if (llmAnswer) {
       return {
@@ -120,6 +138,7 @@ export class AnswerGenerationService {
       language,
       evidence,
       urgent,
+      profile,
     );
     return {
       ...fallback,
@@ -142,7 +161,7 @@ export class AnswerGenerationService {
       return "greeting";
     if (/\b(relative|family|ndugu|jamaa)\b.{0,50}\b(plan|plans|planned|next week|cut|kukata|kukeket|ukeketaji)\b/i.test(q) && /safely|what can i do|nifanye nini|hatari/i.test(q))
       return "fgm_safeguarding";
-    if (/\b(zanzibar|zanzibar law|katiba ya zanzibar)\b/.test(q))
+    if (/\bkatiba ya zanzibar\b/.test(q))
       return "jurisdiction_limit";
     const constitutionArticle = q.match(/(?:article|ibara)\s*(\d+)/);
     if (/constitution|constitutional|katiba/.test(q) && constitutionArticle) {
@@ -190,12 +209,21 @@ export class AnswerGenerationService {
       )
     )
       return "support";
+    if (/\b(kazi|ajira|kufukuzwa|kuachishwa|mwajiri|mwajiriwa|mshahara|mkataba|likizo ya uzazi|unyanyasaji kazini|employment|fired|dismissed|termination|salary|workplace|employer|employee|maternity leave)\b/i.test(q)) {
+      return "employment_rights";
+    }
+    if (/(ubakaji|rape|sexual assault|sexual violence|unyanyasaji wa kijinsia|makosa ya ngono|gbv|kubakwa|nimebakwa|alibakwa|kunibaka)/i.test(q)) {
+      return "sexual_violence";
+    }
     if (
       /ndoa.{0,24}(utotoni|mtoto|umri)|(?:mtoto|msichana|girl|child).{0,24}(kuolewa|kuoa|get married|married)|kuolewa.{0,24}umri|child[- ]marriage|marry before 18|marriage before 18|married.{0,10}child|marriage.{0,16}(age|child)|what age.{0,20}marry|(?:family|parent|relative|familia|mzazi|mlezi).{0,55}(pressur\w*|force|shinikiz\w*|lazimish\w*).{0,45}(marry|marriage|kuolewa|ndoa)/.test(
         q,
       )
     )
       return "child_marriage";
+    if (/\b(mgawanyo wa mali|mali ya ndoa|talaka|divorce|matrimonial property|maintenance|matunzo|mahari|mirathi|inheritance|ndoa|marriage)\b/i.test(q)) {
+      return "marriage_property";
+    }
     if (
       /\b(neglect|neglected|neglecting|puuzwa|kupuuzwa|kutelekezwa|unyanyas\w*)\b/i.test(
         q,
@@ -284,9 +312,53 @@ export class AnswerGenerationService {
     if (intent === "support_directory") {
       return retrieved.filter((item) => item.record.id === "QA008");
     }
+    if (intent === "employment_rights") {
+      const picked = retrieved
+        .filter((item) => {
+          const r = item.record as Record<string, unknown>;
+          const topic = String(r.topic || "");
+          const id = String(r.id || "");
+          return /employment/.test(topic) || id.startsWith("TZ_EMP_") || id.startsWith("ZNZ_EMP_") || id.startsWith("HR001") || id.startsWith("HR002");
+        })
+        .sort((a, b) => {
+          const aVerified = a.record.verified === true ? 1 : 0;
+          const bVerified = b.record.verified === true ? 1 : 0;
+          return b.score - a.score || bVerified - aVerified;
+        });
+      return picked.length > 0 ? picked.slice(0, 4) : retrieved.filter((i) => i.score >= 0.12).slice(0, 4);
+    }
+    if (intent === "sexual_violence") {
+      const picked = retrieved
+        .filter((item) => {
+          const r = item.record as Record<string, unknown>;
+          const topic = String(r.topic || "");
+          const id = String(r.id || "");
+          const text = String(item.text || "").toLowerCase();
+          return id.startsWith("TZ_GBV_") || /sexual|gbv|violence|rape/.test(topic) || /sexual offences|sospa|ubakaji|rape|makosa ya ngono/.test(text);
+        })
+        .sort((a, b) => {
+          const aG = String(a.record.id || "").startsWith("TZ_GBV_") ? 1 : 0;
+          const bG = String(b.record.id || "").startsWith("TZ_GBV_") ? 1 : 0;
+          return bG - aG || b.score - a.score || ((b.record.verified === true ? 1 : 0) - (a.record.verified === true ? 1 : 0));
+        });
+      return picked.length > 0 ? picked.slice(0, 4) : retrieved.filter((i) => i.score >= 0.12).slice(0, 4);
+    }
+    if (intent === "marriage_property") {
+      const picked = retrieved
+        .filter((item) => {
+          const r = item.record as Record<string, unknown>;
+          const topic = String(r.topic || "");
+          const id = String(r.id || "");
+          return /marriage|matrimonial|property|inheritance/.test(topic) || id.startsWith("TZ_FAM_") || id.startsWith("LMA");
+        })
+        .sort((a, b) => b.score - a.score || ((b.record.verified === true ? 1 : 0) - (a.record.verified === true ? 1 : 0)));
+      return picked.length > 0 ? picked.slice(0, 4) : retrieved.filter((i) => i.score >= 0.12).slice(0, 4);
+    }
     const preferred = ids[intent];
-    if (!preferred)
-      return retrieved.filter((item) => item.score >= 0.32).slice(0, 4);
+    if (!preferred) {
+      const byScore = retrieved.filter((item) => item.score >= 0.12).slice(0, 4);
+      return byScore.length > 0 ? byScore : retrieved.slice(0, 1);
+    }
     const byId = new Map(retrieved.map((item) => [item.record.id, item]));
     return preferred
       .map((id) => byId.get(id))
@@ -299,6 +371,10 @@ export class AnswerGenerationService {
     language: Language,
     evidence: RetrievedKnowledge[],
     urgent: boolean,
+    profile: {
+      jurisdiction?: "MAINLAND_TANZANIA" | "ZANZIBAR";
+      ageGroup?: "UNDER_18" | "AGE_18_35" | "AGE_35_45" | "AGE_45_PLUS";
+    } = {},
   ): Pick<GeneratedAnswer, "directAnswer" | "explanation" | "guidance"> {
     const has = (id: string) => evidence.some((item) => item.record.id === id);
     const sw = language === "sw";
@@ -643,7 +719,7 @@ export class AnswerGenerationService {
         const qaAnswer = qa?.[language === "sw" ? "answer_sw" : "answer_en"];
         if (typeof qaAnswer === "string")
           return { directAnswer: qaAnswer, explanation: "" };
-        const grounded = this.generalEvidenceAnswer(language, evidence);
+        const grounded = this.generalEvidenceAnswer(language, evidence, profile);
         if (grounded) return grounded;
         return {
           directAnswer: sw
@@ -665,33 +741,83 @@ export class AnswerGenerationService {
   private generalEvidenceAnswer(
     language: Language,
     evidence: RetrievedKnowledge[],
+    profile: {
+      jurisdiction?: "MAINLAND_TANZANIA" | "ZANZIBAR";
+      ageGroup?: "UNDER_18" | "AGE_18_35" | "AGE_35_45" | "AGE_45_PLUS";
+    } = {},
   ): Pick<GeneratedAnswer, "directAnswer" | "explanation"> | null {
     const usable = evidence
       .filter((item) => typeof item.text === "string" && item.text.trim())
       .sort((a, b) => {
         const aVerified = a.record.verified === true ? 1 : 0;
         const bVerified = b.record.verified === true ? 1 : 0;
-        return bVerified - aVerified || b.score - a.score;
+        // Relevance first; verified is only a tie-breaker so an unrelated
+        // verified record cannot outrank a more relevant rights guidance record.
+        return b.score - a.score || bVerified - aVerified;
       });
-    const best = usable[0];
-    if (!best) return null;
-    const snippet = best.text
+    if (!usable.length || usable[0].score < 0.08) return null;
+    // Prefer a record with a concrete legal citation when available among relevant evidence.
+    const cited = usable.filter((item) => {
+      const citation = (item.record as Record<string, unknown>).citation;
+      return typeof citation === "string" && citation.trim() && item.record.verified === true && item.score >= 0.08;
+    });
+    const top = usable[0];
+    const topCitation = typeof (top.record as Record<string, unknown>).citation === "string"
+      ? String((top.record as Record<string, unknown>).citation).trim() : "";
+    // Keep intent-selected top record when it's already a verified cited provision.
+    const best = (topCitation && top.record.verified === true) ? top : (cited[0] || top);
+    const cleaned = best.text
       .replace(/\b(?:article|section|ibara|kifungu)\s+\d+[\w().–-]*/gi, "")
       .replace(/(?:\+?\d[\d\s().-]{7,}\d)/g, "")
       .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 380);
-    if (snippet.length < 25) return null;
-    return {
-      directAnswer:
-        language === "sw"
-          ? `Taarifa iliyopakiwa inasema: ${snippet}`
-          : `The loaded guidance says: ${snippet}`,
-      explanation:
-        language === "sw"
-          ? "Hii ni taarifa ya jumla kutoka chanzo kilichothibitishwa. Kwa hali yako maalumu, zungumza na mtaalamu au mamlaka husika; huhitaji kushiriki taarifa binafsi hapa."
-          : "This is general information from a verified source. For your specific situation, speak with an appropriate professional or authority; you do not need to share personal details here.",
-    };
+      .trim();
+    const rawSnippet = cleaned.length > 700
+      ? (cleaned.slice(0, 700).replace(/\s+\S*$/, "").trim() + "…")
+      : cleaned;
+    if (rawSnippet.length < 25) return null;
+    const verified = best.record.verified === true;
+    const sourceName = best.record.source_title || best.record.title || (language === "sw" ? "chanzo kilichopakiwa" : "loaded source");
+    const citation = typeof best.record.citation === "string" && best.record.citation.trim() ? best.record.citation.trim() : "";
+    const ageLabel = this.ageGroupLabel(profile.ageGroup, language);
+    const jurisdictionLabel = this.jurisdictionLabel(profile.jurisdiction, language);
+    const profileLine = [ageLabel, jurisdictionLabel].filter(Boolean).join(", ");
+    const legalBasis = citation
+      ? (language === "sw" ? `Msingi wa kisheria: ${sourceName}, ${citation}.` : `Legal basis: ${sourceName}, ${citation}.`)
+      : (language === "sw"
+          ? `Msingi wa taarifa: ${sourceName}. (Hakuna kifungu maalumu kilichothibitishwa kwenye rekodi hii.)`
+          : `Source basis: ${sourceName}. (No specific verified provision is cited in this record.)`);
+    const alreadyCites = /^(kwa mujibu|under|according to)\b/i.test(rawSnippet);
+    const directAnswer = language === "sw"
+      ? (alreadyCites
+          ? `${rawSnippet}${profileLine ? `\n\n(Hali iliyotolewa: ${profileLine})` : ""}`
+          : `Kwa mujibu wa taarifa za kisheria zilizopakiwa${profileLine ? ` (${profileLine})` : ""}: ${rawSnippet}`)
+      : (alreadyCites
+          ? `${rawSnippet}${profileLine ? `\n\n(Profile provided: ${profileLine})` : ""}`
+          : `Based on the loaded legal/guidance sources${profileLine ? ` (${profileLine})` : ""}: ${rawSnippet}`);
+    const explanation = language === "sw"
+      ? (citation
+          ? `${legalBasis}`
+          : `${legalBasis} Hiki ni mwongozo wa jumla kutoka vyanzo vilivyopakiwa; hakijasema kifungu maalumu.`)
+      : (citation
+          ? `${legalBasis}`
+          : `${legalBasis} This is general guidance from loaded sources; no specific provision is cited.`);
+    return { directAnswer, explanation };
+  }
+
+  private ageGroupLabel(ageGroup?: "UNDER_18" | "AGE_18_35" | "AGE_35_45" | "AGE_45_PLUS", language: Language = "sw") {
+    const map = {
+      UNDER_18: language === "sw" ? "mtoto (chini ya miaka 18)" : "child (under 18)",
+      AGE_18_35: language === "sw" ? "kijana (miaka 18–35)" : "young adult (18–35)",
+      AGE_35_45: language === "sw" ? "mwanamke (miaka 35–45)" : "adult woman (35–45)",
+      AGE_45_PLUS: language === "sw" ? "mwanamke mzee (miaka 45+)" : "older woman (45+)",
+    } as const;
+    return ageGroup ? map[ageGroup] : "";
+  }
+
+  private jurisdictionLabel(jurisdiction?: "MAINLAND_TANZANIA" | "ZANZIBAR", language: Language = "sw") {
+    if (!jurisdiction) return "";
+    if (language === "sw") return jurisdiction === "ZANZIBAR" ? "Zanzibar" : "Tanzania Bara";
+    return jurisdiction === "ZANZIBAR" ? "Zanzibar" : "Mainland Tanzania";
   }
 
   private references(evidence: RetrievedKnowledge[]): AiReference[] {
@@ -858,6 +984,10 @@ export class AnswerGenerationService {
     evidence: RetrievedKnowledge[],
     safetyRules: Array<{ rule: string; action: string }>,
     context: Array<{ role: "user" | "assistant"; content: string }>,
+    profile: {
+      jurisdiction?: "MAINLAND_TANZANIA" | "ZANZIBAR";
+      ageGroup?: "UNDER_18" | "AGE_18_35" | "AGE_35_45" | "AGE_45_PLUS";
+    } = {},
   ): Promise<Pick<
     GeneratedAnswer,
     "directAnswer" | "explanation" | "guidance"
@@ -876,13 +1006,22 @@ export class AnswerGenerationService {
         timeout: 12_000,
         maxRetries: 1,
       });
+      const ageGroupLabel = this.ageGroupLabel(profile.ageGroup, language);
+      const jurisdictionLabel = this.jurisdictionLabel(profile.jurisdiction, language);
       const response = await this.openai.responses.create({
         model: process.env.OPENAI_MODEL || "gpt-6-luna",
-        instructions: `You are SalamaLine, a safeguarding-first educational assistant for Mainland Tanzania. Answer in ${language === "sw" ? "natural, conversational Kiswahili used in Tanzania" : "natural, clear English"}. Use only the supplied verified evidence. Answer the topic directly and clearly, in a few short sentences. Do not invent facts, legal conclusions, constitutional articles, sections, helplines, contacts, or services. Distinguish Mainland Tanzania from Zanzibar. Do not diagnose, prescribe, blame, pressure disclosure/reporting, encourage confrontation, or claim to contact emergency services. Explain uncertainty or conflicting sources plainly. Keep the answer age-appropriate. Return only JSON matching the required schema.`,
+        instructions: `You are SalamaLine, a safeguarding-first legal information assistant for women and girls in Tanzania (HER RIGHTS). Answer in ${language === "sw" ? "natural, professional Kiswahili used in Tanzania" : "natural, clear English"}. Speak respectfully as advising a woman/girl. Use only the supplied verified evidence. Answer like a careful legal officer: give a direct answer, then state the legal basis (name the law/Constitution/policy and the specific article/section/citation ONLY when it appears in the evidence), then explain what it means for the user's situation. Consider the user's age group and jurisdiction when provided. Do not invent facts, legal conclusions, articles, sections, cases, helplines, contacts, or services. If evidence has no specific provision, say that clearly. Distinguish Mainland Tanzania from Zanzibar. Do not diagnose, prescribe, blame, pressure disclosure/reporting, encourage confrontation, or claim to contact emergency services. Keep the answer age-appropriate. Return only JSON matching the required schema.`,
         // Never transmit the raw question. It may contain a child's name,
         // contact details, health data, or sensitive case disclosure.
         input: JSON.stringify({
           topic: intent,
+          user_profile: {
+            audience: "woman_or_girl",
+            age_group: profile.ageGroup || null,
+            age_group_label: ageGroupLabel || null,
+            jurisdiction: profile.jurisdiction || null,
+            jurisdiction_label: jurisdictionLabel || null,
+          },
           // Short, redacted history helps the provider resolve "what if she is
           // 14?" style follow-ups against the subject already under discussion.
           conversation: context.slice(-4).map(({ role, content }) => ({
